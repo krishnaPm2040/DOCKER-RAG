@@ -21,7 +21,7 @@ services:
       - "8501:8501"
     environment:
       OLLAMA_HOST: http://host.docker.internal:11434
-      STRATEGIES: recursive                     # add ",fixed,semantic" to build those too
+      STRATEGIES: recursive,fixed,semantic                      # add ",fixed,semantic" to build those too
     extra_hosts:
       - "host.docker.internal:host-gateway"     # lets Linux reach the PC too (Windows/Mac have it)
     volumes:
