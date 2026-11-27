@@ -1,0 +1,16 @@
+# Never copied into the image: data (mounted instead), environments, git, results.
+raw_pdfs/
+output/
+vector_db/
+*.pdf
+.venv/
+.venv-ragas/
+.env
+.git/
+.github/
+__pycache__/
+.pytest_cache/
+.vscode/
+test_result/
+demo/
+*.mp4

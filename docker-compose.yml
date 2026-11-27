@@ -1,0 +1,40 @@
+# Start:   docker compose up -d --build      then open http://localhost:8501
+#          (start.py runs: Ollama check -> clean_pdfs.py -> app.py -> Streamlit)
+# Watch:   docker compose logs -f chatbot
+# Stop:    docker compose down
+# Eval (by hand only):  docker compose exec chatbot python eval.py --bm25-pages
+#
+# Default: Ollama runs on your PC (Ollama for Windows), the chatbot in Docker.
+# Ollama in Docker too: docker compose --profile ollama up -d --build
+#   (and set OLLAMA_HOST below to http://ollama:11434)
+services:
+  chatbot:
+    build: .
+    image: rbi-rag-chatbot
+    ports:
+      - "8501:8501"
+    environment:
+      OLLAMA_HOST: http://host.docker.internal:11434
+      STRATEGIES: recursive                     # add ",fixed,semantic" to build those too
+    extra_hosts:
+      - "host.docker.internal:host-gateway"     # lets Linux reach the PC too (Windows/Mac have it)
+    volumes:
+      - ./raw_pdfs:/app/raw_pdfs                # the PDFs
+      - ./output:/app/output                    # cleaned JSON from clean_pdfs.py
+      - ./vector_db:/app/vector_db              # the Chroma database (no rebuild)
+      - ./test_result:/app/test_result          # results, if you run eval.py in the container
+      - hf-models:/models/huggingface           # re-ranker model, downloaded once
+    restart: on-failure:3                       # a failed step (e.g. Ollama off) retries 3 times
+
+  ollama:
+    profiles: ["ollama"]                        # only with --profile ollama
+    image: ollama/ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama             # qwen3:8b + nomic-embed-text, pulled once
+    restart: unless-stopped
+
+volumes:
+  hf-models:
+  ollama-models:
