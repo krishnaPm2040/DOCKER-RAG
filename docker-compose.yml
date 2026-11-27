@@ -4,6 +4,12 @@
 # Stop:    docker compose down
 # Eval (by hand only):  docker compose exec chatbot python eval.py --bm25-pages
 #
+# Public link: the "ngrok" service starts with the chatbot and gives a FIXED free link
+#   (https://<your-name>.ngrok-free.app). Put NGROK_AUTHTOKEN=... in a file named .env
+#   next to this file (never commit it). Link:  docker compose logs ngrok
+# After a power cut or restart everything comes back by itself, as long as Docker Desktop
+# and Ollama start when Windows starts (both are settings in those apps).
+#
 # Default: Ollama runs on your PC (Ollama for Windows), the chatbot in Docker.
 # Ollama in Docker too: docker compose --profile ollama up -d --build
 #   (and set OLLAMA_HOST below to http://ollama:11434)
@@ -24,7 +30,18 @@ services:
       - ./vector_db:/app/vector_db              # the Chroma database (no rebuild)
       - ./test_result:/app/test_result          # results, if you run eval.py in the container
       - hf-models:/models/huggingface           # re-ranker model, downloaded once
-    restart: on-failure:3                       # a failed step (e.g. Ollama off) retries 3 times
+    restart: unless-stopped                     # back after a restart / power cut; retries if Ollama is late
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    command: ["http", "chatbot:8501", "--log", "stdout"]   # uses your free fixed dev domain
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?Put NGROK_AUTHTOKEN=... in the .env file}
+    ports:
+      - "4040:4040"                             # http://localhost:4040 shows the link and the traffic
+    depends_on:
+      - chatbot
+    restart: unless-stopped                     # reconnects by itself after a network drop or restart
 
   ollama:
     profiles: ["ollama"]                        # only with --profile ollama
