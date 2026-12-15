@@ -1,57 +1,36 @@
-# Start:   docker compose up -d --build      then open http://localhost:8501
-#          (start.py runs: Ollama check -> clean_pdfs.py -> app.py -> Streamlit)
-# Watch:   docker compose logs -f chatbot
-# Stop:    docker compose down
-# Eval (by hand only):  docker compose exec chatbot python eval.py --bm25-pages
-#
-# Public link: the "ngrok" service starts with the chatbot and gives a FIXED free link
-#   (https://<your-name>.ngrok-free.app). Put NGROK_AUTHTOKEN=... in a file named .env
-#   next to this file (never commit it). Link:  docker compose logs ngrok
-# After a power cut or restart everything comes back by itself, as long as Docker Desktop
-# and Ollama start when Windows starts (both are settings in those apps).
-#
-# Default: Ollama runs on your PC (Ollama for Windows), the chatbot in Docker.
-# Ollama in Docker too: docker compose --profile ollama up -d --build
-#   (and set OLLAMA_HOST below to http://ollama:11434)
+
 services:
   chatbot:
     build: .
     image: rbi-rag-chatbot
+    container_name: rbi-rag-chatbot
+
     ports:
       - "8501:8501"
+
+    env_file:
+      - .env
+
     environment:
-      OLLAMA_HOST: http://host.docker.internal:11434
-      STRATEGIES: recursive,fixed,semantic                      # add ",fixed,semantic" to build those too
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY}
+      NVIDIA_BASE_URL: ${NVIDIA_BASE_URL}
+      NVIDIA_MODEL: ${NVIDIA_MODEL}
+      NVIDIA_TIMEOUT: ${NVIDIA_TIMEOUT:-45}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:8b}
+      STRATEGIES: ${STRATEGIES:-recursive,fixed,semantic}
+
     extra_hosts:
-      - "host.docker.internal:host-gateway"     # lets Linux reach the PC too (Windows/Mac have it)
-    volumes:
-      - ./raw_pdfs:/app/raw_pdfs                # the PDFs
-      - ./output:/app/output                    # cleaned JSON from clean_pdfs.py
-      - ./vector_db:/app/vector_db              # the Chroma database (no rebuild)
-      - ./test_result:/app/test_result          # results, if you run eval.py in the container
-      - hf-models:/models/huggingface           # re-ranker model, downloaded once
-    restart: unless-stopped                     # back after a restart / power cut; retries if Ollama is late
+      - "host.docker.internal:host-gateway"
 
-  ngrok:
-    image: ngrok/ngrok:latest
-    command: ["http", "chatbot:8501", "--log", "stdout"]   # uses your free fixed dev domain
-    environment:
-      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?Put NGROK_AUTHTOKEN=... in the .env file}
-    ports:
-      - "4040:4040"                             # http://localhost:4040 shows the link and the traffic
-    depends_on:
-      - chatbot
-    restart: unless-stopped                     # reconnects by itself after a network drop or restart
-
-  ollama:
-    profiles: ["ollama"]                        # only with --profile ollama
-    image: ollama/ollama
-    ports:
-      - "11434:11434"
     volumes:
-      - ollama-models:/root/.ollama             # qwen3:8b + nomic-embed-text, pulled once
+      - ./raw_pdfs:/app/raw_pdfs
+      - ./output:/app/output
+      - ./vector_db:/app/vector_db
+      - ./test_result:/app/test_result
+      - hf-models:/models/huggingface
+
     restart: unless-stopped
 
 volumes:
   hf-models:
-  ollama-models:

@@ -10,7 +10,8 @@ The chat is the web UI:  python -m streamlit run streamlit_app.py
      python app.py --rebuild         -> force a rebuild
   4. python -m streamlit run streamlit_app.py  -> the chat in your browser
 
-Everything runs on your PC with Ollama (no API key, no internet needed for answers).
+Chat generation: NVIDIA API first, Ollama chat fallback. Ollama also provides embeddings.
+Set NVIDIA_API_KEY and NVIDIA_MODEL to enable the NVIDIA primary provider.
 
 A database is rebuilt AUTOMATICALLY when the JSON files or the chunk settings
 change, or when the last build did not finish.
@@ -34,6 +35,7 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter, CharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_ollama import OllamaEmbeddings, ChatOllama
+from langchain_openai import ChatOpenAI
 
 
 
@@ -172,26 +174,92 @@ OLLAMA_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
 if not OLLAMA_URL.startswith("http"):
     OLLAMA_URL = "http://" + OLLAMA_URL
 
-embeddings = NomicEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_URL)  # local Ollama
-llm = ChatOllama(                                # local Ollama chat model (no key, no internet)
+# Ollama remains responsible for embeddings. This is intentional: changing the
+# embedding model requires rebuilding the Chroma vector database.
+embeddings = NomicEmbeddings(model=EMBED_MODEL, base_url=OLLAMA_URL)
+
+# Local Ollama chat model is the fallback provider.
+ollama_llm = ChatOllama(
     model=CHAT_MODEL,
     base_url=OLLAMA_URL,
     temperature=0,
-    keep_alive="60m",                            # keep the model in memory: no reload wait
-    reasoning=False,                             # review M2: qwen3 must not "think" first
+    keep_alive="60m",
+    reasoning=False,
 )
 
-THINK = re.compile(r"<think>.*?(</think>|$)", re.S)  # "thinking" text of reasoning models: never shown
+# NVIDIA hosted chat model is the primary provider when credentials are configured.
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "").strip()
+NVIDIA_BASE_URL = os.environ.get(
+    "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"
+).strip()
+NVIDIA_MODEL = os.environ.get("NVIDIA_MODEL", "").strip()
+NVIDIA_TIMEOUT = float(os.environ.get("NVIDIA_TIMEOUT", "45"))
+
+nvidia_llm = None
+if NVIDIA_API_KEY and NVIDIA_MODEL:
+    nvidia_llm = ChatOpenAI(
+        model=NVIDIA_MODEL,
+        api_key=NVIDIA_API_KEY,
+        base_url=NVIDIA_BASE_URL,
+        temperature=0,
+        timeout=NVIDIA_TIMEOUT,
+        max_retries=0,
+    )
+
+THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
 
 
 def clean(text):
-    """Remove the model's hidden thinking (<think>...</think>) from a reply."""
-    return THINK.sub("", text or "").strip()
+    """Remove hidden reasoning text from a reply."""
+    if not isinstance(text, str):
+        text = str(text or "")
+    return THINK.sub("", text).strip()
+
+
+
+def _message_text(response):
+    """Extract final text from a LangChain AIMessage."""
+    content = getattr(response, "content", None)
+
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+
+    if isinstance(content, list):
+        parts = [
+            item.get("text", "")
+            for item in content
+            if isinstance(item, dict)
+            and item.get("type") == "text"
+        ]
+        text = "\n".join(part for part in parts if part.strip())
+        if text:
+            return text.strip()
+
+    return ""
+
 
 
 def ask(messages):
-    """One call to the chat model -> clean text."""
-    return clean(llm.invoke(messages).content)
+    """Generate with NVIDIA first; fall back to local Ollama on failure."""
+    if nvidia_llm is not None:
+        try:
+            answer = clean(_message_text(nvidia_llm.invoke(messages)))
+            print("[LLM] Provider: NVIDIA")
+            return answer
+        except Exception as exc:
+            # Do not print exception text: some SDK errors may contain request details.
+            print(f"[LLM] NVIDIA request failed ({type(exc).__name__}); trying Ollama fallback.")
+
+    try:
+        answer = clean(_message_text(ollama_llm.invoke(messages)))
+        print("[LLM] Provider: Ollama fallback")
+        return answer
+    except Exception as exc:
+        print(f"[LLM] Ollama request failed ({type(exc).__name__}).")
+        raise RuntimeError(
+            "Both NVIDIA API and Ollama failed. Check the NVIDIA configuration "
+            "and make sure the Ollama server/model is available."
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -982,24 +1050,24 @@ def answer_messages(question, results):
 
 
 def generate_answer(question, results, on_token=None):
-    messages = answer_messages(question, results)
-    if on_token is None:
-        return ask(messages)
-    answer = ""
-    for part in llm.stream(messages):           # words arrive one by one: show them at once
-        answer += part.content or ""
-        shown = clean(answer)                   # thinking part is hidden
-        if shown:
-            on_token(shown)
-    return clean(answer)
+    """Generate a complete answer, then send it to the UI callback.
+
+    Buffering is deliberate: if a hosted stream fails halfway through, we can safely
+    retry with Ollama without mixing two partial answers in the chat window.
+    """
+    answer = ask(answer_messages(question, results))
+    if on_token and answer:
+        # Preserve the existing callback contract while avoiding partial-provider output.
+        chunk_size = 30
+        for end in range(chunk_size, len(answer) + chunk_size, chunk_size):
+            on_token(answer[:end])
+    return answer
 
 
 def warm_up():
-    """Load the chat model into memory once, so the first real question is not slow."""
-    try:
-        llm.invoke("hi")
-    except Exception:
-        pass
+    """Avoid an API call at startup; chat providers are called only when needed."""
+    print("[LLM] Primary provider:", "NVIDIA" if nvidia_llm is not None else "Ollama")
+    print("[LLM] Ollama is configured as the local fallback and embedding provider.")
 
 
 def check_citations(answer, n_sources):
