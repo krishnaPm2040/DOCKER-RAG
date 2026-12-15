@@ -11,7 +11,6 @@ Everything runs **locally** with Ollama: search model `nomic-embed-text`, chat m
 
 - **Live demo:** https://rbicircular.krishnamoorthyms.me/
   ( when the server is off; then use the video)
-- **Video:** [Watch the demo](Demo/demo.mp4)
 
 See [Deployment](#deployment) for how it is hosted.
 
