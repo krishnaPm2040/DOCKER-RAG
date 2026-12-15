@@ -7,6 +7,15 @@ hidden unless the question asks for them.
 Everything runs **locally** with Ollama: search model `nomic-embed-text`, chat model `qwen3:8b`
 ("thinking" switched off). No API key, and no question or document leaves the PC.
 
+## Live demo and video
+
+- **Live demo:** https://rbicircular.krishnamoorthyms.me/
+  ( when the server is off; then use the video)
+- **Video:** [Watch the demo](Demo/demo.mp4)
+
+See [Deployment](#deployment) for how it is hosted.
+
+
 
 <!-- Optional: a GIF of the chat -->
 <!-- ![Demo](docs/demo.gif) -->
